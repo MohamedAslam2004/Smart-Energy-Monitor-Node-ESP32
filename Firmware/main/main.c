@@ -20,6 +20,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/Queue.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -29,8 +30,13 @@
 #include "measurement.h"
 #include "power_cal.h"
 #include "energy_storage.h"
+#include "wifi_manager.h"
+#include "firebase_auth.h"
+#include "firebase_db.h"
+
 
 static const char *TAG = "ENERGY";
+static QueueHandle_t firebase_queue = NULL;
 
 #define MAX_WINDOW_US 450000 //MAX WINDOW FOR READING 
 
@@ -49,6 +55,68 @@ static const char *TAG = "ENERGY";
 #define RESET_ENERGY_ON_BOOT 0                 /* set to 1 once to zero the kWh */
 #define DEBUG_PIN_DATA       1                 /* 1 = print raw pin data line */
 
+
+
+/* ---------------- Firebase Authentication ---------------- */
+static void firebase_auth_task(void *pvParameters)
+{
+    (void)pvParameters;
+
+    ESP_LOGI(TAG, "Firebase authentication task started");
+
+    while (!wifi_manager_is_connected()) 
+    {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+
+    ESP_LOGI(TAG, "Wi-Fi available. Starting Firebase sign-in...");
+
+    while (1) 
+    {
+        esp_err_t err = firebase_auth_sign_in();
+
+        if (err == ESP_OK) 
+        {
+            ESP_LOGI(TAG, "Firebase authentication completed successfully!");
+            break;
+        }
+
+        ESP_LOGE(TAG, "Firebase sign-in failed. Retrying in 30 seconds...");
+        vTaskDelay(pdMS_TO_TICKS(30000));
+    }
+
+    vTaskDelete(NULL);
+}
+
+/*------------------Firebase Publish Task-------------------------------------*/
+static void firebase_publish_task(void *pvParameters)
+{
+    (void)pvParameters;
+
+    firebase_live_data_t data;
+
+    ESP_LOGI(TAG, "Firebase publishing task started");
+
+    while (!firebase_auth_is_authenticated()) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+
+    ESP_LOGI(TAG, "Firebase ready for live data publishing");
+
+    while (1) {
+        if (xQueueReceive(firebase_queue, &data, portMAX_DELAY) == pdTRUE) {
+            esp_err_t err = firebase_db_write_live(&data);
+
+            if (err != ESP_OK) 
+            {
+                ESP_LOGW(TAG, "Live data upload failed: %s",
+                         esp_err_to_name(err));
+            }
+            vTaskDelay(pdMS_TO_TICKS(2000));
+        }
+    }
+}
+
 /* ---------------- Main ---------------- */
 void app_main(void)
 {
@@ -56,6 +124,27 @@ void app_main(void)
     measurement_init();
     measurement_config_t config = measurement_get_config();
     lcd_start();
+    ESP_ERROR_CHECK(wifi_manager_init());
+    ESP_ERROR_CHECK(firebase_db_init());
+    firebase_queue=xQueueCreate(1,sizeof(firebase_live_data_t));
+    
+    if(firebase_queue == NULL)
+    {
+        ESP_LOGE(TAG,"Failed to Create firebase Queue");
+        return;
+    }
+    BaseType_t task_result=xTaskCreate(firebase_auth_task,"firebase_auth",8192,NULL,4,NULL);
+    if(task_result!=pdPASS)
+    {
+        ESP_LOGE(TAG,"Failed to create Firebase authentication task");
+    }
+
+    task_result=xTaskCreate(firebase_publish_task,"firebase_publish",8192,NULL,3,NULL);
+
+    if(task_result!=pdPASS)
+    {
+        ESP_LOGE(TAG,"Failed to create Firebase publishing Task");
+    }
 
 #if RESET_ENERGY_ON_BOOT
     ESP_ERROR_CHECK(energy_storage_save(0));
@@ -129,6 +218,19 @@ void app_main(void)
             .pf = pf, .energy_kwh = (float)(energy_wh / 1000.0), .load_on = load_on
         };
         lcd_post(&ld);
+        firebase_live_data_t firebase_data=
+        {
+            .voltage=vrms,
+            .current=irms,
+            .real_power=power,
+            .apparent_power=apparent,
+            .power_factor=pf,
+            .frequency=m.freq_hz,
+            .energy_kwh=(float)(energy_wh/1000.0),
+            .load_on=load_on,
+            .uptime_ms=(uint32_t)(esp_timer_get_time()/1000)
+        };
+    xQueueOverwrite(firebase_queue,&firebase_data);
 
 #if DEBUG_PIN_DATA
         ESP_LOGI(TAG,

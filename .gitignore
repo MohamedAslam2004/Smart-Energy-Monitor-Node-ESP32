@@ -6,3 +6,5 @@ Firmware/.cache/
 .vscode/
 .idea/
 Thumbs.db
+# Private Firebase and Wi-Fi credentials
+Firmware/main/firebase_config.h
