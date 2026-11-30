@@ -9,11 +9,9 @@
 
 static const char *TAG = "ENERGY_NVS";
 
-/* Keep the original NVS identifiers */
 #define NVS_NAMESPACE "energy"
 #define NVS_KEY_MWH   "e_mwh"
 
-/* Initialize NVS */
 esp_err_t energy_storage_init(void)
 {
     esp_err_t ret = nvs_flash_init();
@@ -34,14 +32,30 @@ uint64_t energy_storage_load(void)
     nvs_handle_t handle;
     uint64_t energy_mwh = 0;
 
-    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
-        nvs_get_u64(handle, NVS_KEY_MWH, &energy_mwh);
-        nvs_close(handle);
+    esp_err_t ret = nvs_open(
+        NVS_NAMESPACE,
+        NVS_READONLY,
+        &handle
+    );
+
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "NVS open failed: %s", esp_err_to_name(ret));
+        return 0;
     }
+
+    ret = nvs_get_u64(handle, NVS_KEY_MWH, &energy_mwh);
+
+    if (ret == ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGI(TAG, "No previous energy record. Starting from zero.");
+    } else if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Energy read failed: %s", esp_err_to_name(ret));
+        energy_mwh = 0;
+    }
+
+    nvs_close(handle);
 
     return energy_mwh;
 }
-
 /* Save accumulated energy in mWh */
 esp_err_t energy_storage_save(uint64_t energy_mwh)
 {

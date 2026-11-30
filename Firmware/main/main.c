@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "driver/gpio.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -50,6 +51,16 @@ static QueueHandle_t firebase_queue = NULL;
 #define CURRENT_ZERO_THRESHOLD  0.06f          /* A, below this = noise */
 #define VOLTAGE_MIN_VALID       50.0f          /* V, below this = no mains */
 
+
+
+/*---------------------Relay Protection Scheme-------------------*/
+#define RELAY_GPIO GPIO_NUM_26
+#define RELAY_ACTIVE_LOW 1
+#define RELAY_ON_LEVEL (RELAY_ACTIVE_LOW ? 0:1)
+#define RELAY_OFF_LEVEL (RELAY_ACTIVE_LOW ? 1:0)
+#define OVERCURRENT_LIMIT_A 5.0f
+#define OVERCURRENT_CONFIRM_COUNT 3
+
 /* ---------------- NVS (energy storage) ---------------- */
 #define SAVE_INTERVAL_S      300               /* save kWh every 5 minutes */
 #define RESET_ENERGY_ON_BOOT 0                 /* set to 1 once to zero the kWh */
@@ -58,30 +69,31 @@ static QueueHandle_t firebase_queue = NULL;
 
 
 /* ---------------- Firebase Authentication ---------------- */
+
 static void firebase_auth_task(void *pvParameters)
 {
     (void)pvParameters;
 
     ESP_LOGI(TAG, "Firebase authentication task started");
 
-    while (!wifi_manager_is_connected()) 
-    {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
+    while (1) {
 
-    ESP_LOGI(TAG, "Wi-Fi available. Starting Firebase sign-in...");
+        /* Wait until Wi-Fi is available */
+        while (!wifi_manager_is_connected()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
 
-    while (1) 
-    {
+        ESP_LOGI(TAG, "Wi-Fi available. Starting Firebase sign-in...");
+
         esp_err_t err = firebase_auth_sign_in();
 
-        if (err == ESP_OK) 
-        {
+        if (err == ESP_OK) {
             ESP_LOGI(TAG, "Firebase authentication completed successfully!");
             break;
         }
 
         ESP_LOGE(TAG, "Firebase sign-in failed. Retrying in 30 seconds...");
+
         vTaskDelay(pdMS_TO_TICKS(30000));
     }
 
@@ -89,6 +101,7 @@ static void firebase_auth_task(void *pvParameters)
 }
 
 /*------------------Firebase Publish Task-------------------------------------*/
+
 static void firebase_publish_task(void *pvParameters)
 {
     (void)pvParameters;
@@ -97,29 +110,62 @@ static void firebase_publish_task(void *pvParameters)
 
     ESP_LOGI(TAG, "Firebase publishing task started");
 
-    while (!firebase_auth_is_authenticated()) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-
-    ESP_LOGI(TAG, "Firebase ready for live data publishing");
-
     while (1) {
+
+        /* Wait for Firebase authentication */
+        while (!firebase_auth_is_authenticated()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+
+        /* Wait for Wi-Fi connection */
+        while (!wifi_manager_is_connected()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+
+        /* Wait for the latest measurement */
         if (xQueueReceive(firebase_queue, &data, portMAX_DELAY) == pdTRUE) {
+            while (!wifi_manager_is_connected()) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
+            firebase_live_data_t latest_data;
+            if (xQueueReceive(firebase_queue, &latest_data, 0) == pdTRUE) {
+                data = latest_data;
+            }
+
             esp_err_t err = firebase_db_write_live(&data);
 
-            if (err != ESP_OK) 
-            {
+            if (err != ESP_OK) {
                 ESP_LOGW(TAG, "Live data upload failed: %s",
                          esp_err_to_name(err));
             }
+
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
     }
 }
 
+static void relay_init(void)
+{
+    gpio_config_t relay_config=
+    {
+        .pin_bit_mask=(1ULL<<RELAY_GPIO),
+        .mode=GPIO_MODE_OUTPUT,
+        .pull_up_en=GPIO_PULLUP_DISABLE,
+        .pull_down_en=GPIO_PULLDOWN_DISABLE,
+        .intr_type=GPIO_INTR_DISABLE
+    };
+    ESP_ERROR_CHECK(gpio_config(&relay_config));
+
+    ESP_ERROR_CHECK(gpio_set_level(RELAY_GPIO, RELAY_OFF_LEVEL));
+
+    ESP_LOGI(TAG, "Relay initialized on GPIO %d (OFF)",
+             RELAY_GPIO);
+}
+
 /* ---------------- Main ---------------- */
 void app_main(void)
 {
+    relay_init();
     ESP_ERROR_CHECK(energy_storage_init());
     measurement_init();
     measurement_config_t config = measurement_get_config();
@@ -154,6 +200,11 @@ void app_main(void)
     double energy_wh   = (double)saved_mwh / 1000.0;
     
     bool    load_on      = false;
+    bool overcurrent_trip = false;
+    uint8_t overcurrent_count = 0;
+    float trip_current=0.0f;
+
+
     int64_t last_us      = esp_timer_get_time();
     int64_t last_save_us = last_us;
 
@@ -188,6 +239,30 @@ void app_main(void)
             irms  = 0.0f;
             power = 0.0f;
         }
+
+        /* ---------------- Overcurrent Protection ---------------- */
+
+    if (!overcurrent_trip) {
+
+        if (irms > OVERCURRENT_LIMIT_A) {
+            overcurrent_count++;
+
+            if (overcurrent_count >= OVERCURRENT_CONFIRM_COUNT) {
+
+                overcurrent_trip = true;
+                trip_current = irms;
+
+                gpio_set_level(RELAY_GPIO, RELAY_OFF_LEVEL);
+
+                ESP_LOGE(TAG,
+                        "OVERCURRENT TRIP! Current: %.2f A",
+                        irms);
+            }
+
+        } else {
+            overcurrent_count = 0;
+        }
+    }
 
         power_data_t p = power_calculate(vrms, irms, power);
         power = p.real_power_w;
@@ -228,6 +303,10 @@ void app_main(void)
             .frequency=m.freq_hz,
             .energy_kwh=(float)(energy_wh/1000.0),
             .load_on=load_on,
+            .relay_state = false,  // Relay remains OFF until normal control is implemented
+            .overcurrent_trip = overcurrent_trip,
+            .trip_current = trip_current,
+            .overcurrent_limit = OVERCURRENT_LIMIT_A,
             .uptime_ms=(uint32_t)(esp_timer_get_time()/1000)
         };
     xQueueOverwrite(firebase_queue,&firebase_data);

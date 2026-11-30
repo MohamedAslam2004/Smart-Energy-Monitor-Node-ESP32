@@ -1,10 +1,129 @@
-Firmware/build/
-Firmware/sdkconfig
-Firmware/sdkconfig.old
-Firmware/managed_components/
-Firmware/.cache/
+
+# ==========================================
+# SMART ENERGY MONITOR NODE
+# Git Ignore Configuration
+# ==========================================
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Directory metadata
+.directory
+
+# Temporary files
+*~
+*.swp
+*.swo
+*.bak
+*.tmp
+
+# Log files
+*.log
+
+# ==========================================
+# BUILD ARTIFACTS
+# ==========================================
+
+**/build/
+build/
+*.o
+*.a
+*.out
+*.exe
+
+# ESP-IDF generated files
+*.bin
+*.elf
+*.map
+flasher_args.json
+sdkconfig.old
+sdkconfig
+
+# ESP-IDF dependencies
+/components/.idf/
+**/components/.idf/
+managed_components/
+.espressif/
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+
+# ==========================================
+# PYTHON
+# ==========================================
+
+*.pyc
+*.pyo
+*.pyd
+__pycache__/
+*.egg-info/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# ==========================================
+# NODE.JS / DASHBOARD
+# ==========================================
+
+node_modules/
+**/node_modules/
+.vite/
+dist/
+
+# ==========================================
+# EDITORS AND IDEs
+# ==========================================
+
+.clangd/
+.ccls-cache/
+compile_commands.json
+
+*.user
+*.workspace
+*.suo
+*.sln.docstates
+
+# VS Code workspace settings
 .vscode/
-.idea/
+**/.vscode/
+
+# ==========================================
+# WINDOWS
+# ==========================================
+
 Thumbs.db
-# Private Firebase and Wi-Fi credentials
-Firmware/main/firebase_config.h
+ehthumbs.db
+Desktop.ini
+
+# ==========================================
+# PROJECT-SPECIFIC EXCLUSIONS
+# ==========================================
+
+# React dashboard
+/dashboard/
+
+# Hardware and design files
+/Hardware and Design/
+
+# Firebase private configuration
+/Firmware/main/firebase_config.h
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Temporary Firebase test file
+/Firmware/main/firbase_test.c
+
+# After Effects files
+*.aep
+*.aepx
