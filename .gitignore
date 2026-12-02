@@ -110,8 +110,8 @@ Desktop.ini
 # React dashboard
 /dashboard/
 
-# Hardware and design files
-/Hardware and Design/
+# Hardware demonstration video (large file)
+/Hardware and Design/Hardware Images/Demo.MOV
 
 # Firebase private configuration
 /Firmware/main/firebase_config.h
