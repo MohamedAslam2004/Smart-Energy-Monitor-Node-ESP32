@@ -2,7 +2,13 @@
 
 <div align="center">
 
-<img src="Hardware%20and%20Design/dashboard/Complete%20Dashboard.png" width="100%" alt="Smart Energy Monitor dashboard"/>
+<img src="./assets/smart-energy-monitor-setup.png" width="78%" alt="Smart Energy Monitor hardware setup with LCD, ESP32, current sensor and mobile dashboard"/>
+
+<br/>
+
+<img src="./assets/smart-energy-monitor-banner.gif" width="100%" alt="Animated Smart Energy Monitor banner with an energy signal and project hardware"/>
+
+<br/>
 
 <img src="https://img.shields.io/badge/MCU-ESP32-E7352C?style=for-the-badge&logo=espressif&logoColor=white" alt="ESP32"/>
 <img src="https://img.shields.io/badge/Framework-ESP--IDF-1282A2?style=for-the-badge&logo=espressif&logoColor=white" alt="ESP-IDF"/>
